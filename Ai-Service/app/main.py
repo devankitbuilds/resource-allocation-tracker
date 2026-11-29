@@ -1,7 +1,7 @@
 
 from fastapi import FastAPI
 
-from app.api import health
+from app.api import health, chat
 from app.core.config import settings
 
 
@@ -21,3 +21,4 @@ def home():
 
 
 app.include_router(health.router)
+app.include_router(chat.router)
