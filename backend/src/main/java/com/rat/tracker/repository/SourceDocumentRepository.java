@@ -10,6 +10,8 @@ import com.rat.tracker.entity.SourceDocument;
 public interface SourceDocumentRepository
         extends JpaRepository<SourceDocument, Long> {
 
+    boolean existsByFileHash(String fileHash);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update SourceDocument document set document.uploadedBy = null "
             + "where document.uploadedBy.id = :userId")

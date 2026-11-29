@@ -73,6 +73,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/auth/password/change").authenticated()
                         .requestMatchers(HttpMethod.GET, "/resources/export", "/resources/export/**")
                         .hasAnyRole("ADMIN", "MANAGER")
+                        .requestMatchers(HttpMethod.POST, "/imports/resumes").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/chat/**").authenticated()
                         .requestMatchers(HttpMethod.POST, "/admin/users", "/admin/users/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/**").hasRole("ADMIN")

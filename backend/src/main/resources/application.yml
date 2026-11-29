@@ -1,6 +1,10 @@
 spring:
   application:
     name: tracker
+  servlet:
+    multipart:
+      max-file-size: ${APP_IMPORT_MAX_FILE_SIZE_MB:10}MB
+      max-request-size: ${APP_IMPORT_MAX_REQUEST_SIZE:11MB}
   datasource:
     url: jdbc:postgresql://localhost:5432/rat_db
     username: ${DB_USERNAME:rat_user}
@@ -16,6 +20,8 @@ app:
   storage:
     type: ${APP_STORAGE_TYPE:local}
     local-path: ${APP_STORAGE_LOCAL_PATH:./uploads}
+  imports:
+    max-file-size-mb: ${APP_IMPORT_MAX_FILE_SIZE_MB:10}
   jwt:
     secret: ${JWT_SECRET:}
     signing-keys: ${JWT_SIGNING_KEYS:}
