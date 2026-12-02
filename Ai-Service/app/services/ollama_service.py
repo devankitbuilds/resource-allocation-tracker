@@ -27,3 +27,16 @@ def generate_chat_response(prompt: str) -> str:
 def generate_embedding(text: str) -> list[float]:
     embedding = embedding_model.embed_query(text)
     return embedding
+
+
+def generate_embeddings(texts: list[str]) -> list[list[float]]:
+    """
+    Generate embeddings for multiple text chunks.
+    """
+
+    if not texts:
+        return []
+
+    embeddings = embedding_model.embed_documents(texts)
+
+    return embeddings

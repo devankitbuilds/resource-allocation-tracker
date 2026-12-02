@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     embedding_model: str = "nomic-embed-text"
     embedding_dimension: int = 768
 
+    # Pinecone configuration
+    pinecone_api_key: str = ""
+    pinecone_index_name: str = "resource-resumes"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -6,3 +6,5 @@ pydantic-settings
 langchain
 langchain-ollama
 pytest
+langchain-text-splitters
+pinecone==10.3.0
