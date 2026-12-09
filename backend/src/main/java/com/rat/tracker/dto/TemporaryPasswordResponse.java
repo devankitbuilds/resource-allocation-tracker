@@ -1,4 +1,10 @@
 package com.rat.tracker.dto;
 
-public record TemporaryPasswordResponse(String email, String temporaryPassword) {
+import java.time.Instant;
+
+public record TemporaryPasswordResponse(
+        String email,
+        String deliveryStatus,
+        String message,
+        Instant expiresAt) {
 }

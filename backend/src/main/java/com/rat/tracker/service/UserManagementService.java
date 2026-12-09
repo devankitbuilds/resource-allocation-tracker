@@ -1,10 +1,11 @@
 package com.rat.tracker.service;
 
-import java.security.SecureRandom;
-import java.util.Base64;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
@@ -17,7 +18,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.rat.tracker.dto.CreateUserRequest;
-import com.rat.tracker.dto.TemporaryPasswordResponse;
 import com.rat.tracker.dto.UpdateUserRequest;
 import com.rat.tracker.dto.UpdateUserStatusRequest;
 import com.rat.tracker.dto.UserResponse;
@@ -28,19 +28,33 @@ import com.rat.tracker.repository.AppUserRepository;
 import com.rat.tracker.repository.AuditLogRepository;
 import com.rat.tracker.repository.SourceDocumentRepository;
 
-import lombok.RequiredArgsConstructor;
-
 @Service
-@RequiredArgsConstructor
 public class UserManagementService {
-
-    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final AppUserRepository appUserRepository;
     private final AuditLogRepository auditLogRepository;
     private final SourceDocumentRepository sourceDocumentRepository;
     private final PasswordEncoder passwordEncoder;
     private final SessionService sessionService;
+    private final Duration temporaryPasswordLifetime;
+
+    public UserManagementService(
+            AppUserRepository appUserRepository,
+            AuditLogRepository auditLogRepository,
+            SourceDocumentRepository sourceDocumentRepository,
+            PasswordEncoder passwordEncoder,
+            SessionService sessionService,
+            @Value("${app.accounts.invitation.expires-in:72h}") Duration temporaryPasswordLifetime) {
+        this.appUserRepository = appUserRepository;
+        this.auditLogRepository = auditLogRepository;
+        this.sourceDocumentRepository = sourceDocumentRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.sessionService = sessionService;
+        this.temporaryPasswordLifetime = temporaryPasswordLifetime;
+        if (temporaryPasswordLifetime.isZero() || temporaryPasswordLifetime.isNegative()) {
+            throw new IllegalArgumentException("Temporary-password expiry must be positive");
+        }
+    }
 
     @Transactional(readOnly = true)
     public Page<UserResponse> listUsers(String search, Pageable pageable) {
@@ -69,6 +83,7 @@ public class UserManagementService {
         user.setRole(request.getRole());
         user.setActive(true);
         user.setMustChangePassword(true);
+        user.setTemporaryPasswordExpiresAt(Instant.now().plus(temporaryPasswordLifetime));
         AppUser savedUser = appUserRepository.saveAndFlush(user);
         recordAudit("CREATE", savedUser, actor, null, snapshot(savedUser));
         return toResponse(savedUser);
@@ -137,20 +152,6 @@ public class UserManagementService {
     }
 
     @Transactional
-    public TemporaryPasswordResponse resetTemporaryPassword(Long userId, String actorEmail) {
-        AppUser actor = findActor(actorEmail);
-        AppUser user = findUser(userId);
-        String temporaryPassword = generateTemporaryPassword();
-        JsonNode oldValue = snapshot(user);
-        user.setPasswordHash(passwordEncoder.encode(temporaryPassword));
-        user.setMustChangePassword(true);
-        AppUser savedUser = appUserRepository.saveAndFlush(user);
-        sessionService.revokeAllSessionsForUser(userId);
-        recordAudit("TEMPORARY_PASSWORD_RESET", savedUser, actor, oldValue, snapshot(savedUser));
-        return new TemporaryPasswordResponse(savedUser.getEmail(), temporaryPassword);
-    }
-
-    @Transactional
     public void changeOwnPassword(String email, String newPassword) {
         AppUser user = findActor(email);
         if (!user.isMustChangePassword()) {
@@ -161,6 +162,7 @@ public class UserManagementService {
         JsonNode oldValue = snapshot(user);
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setMustChangePassword(false);
+        user.setTemporaryPasswordExpiresAt(null);
         AppUser savedUser = appUserRepository.saveAndFlush(user);
         sessionService.revokeAllSessionsForUser(user.getId());
         recordAudit("PASSWORD_CHANGED", savedUser, savedUser, oldValue, snapshot(savedUser));
@@ -245,12 +247,6 @@ public class UserManagementService {
 
     private static String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static String generateTemporaryPassword() {
-        byte[] passwordBytes = new byte[24];
-        SECURE_RANDOM.nextBytes(passwordBytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(passwordBytes);
     }
 
     private static ResponseStatusException conflict(String message) {

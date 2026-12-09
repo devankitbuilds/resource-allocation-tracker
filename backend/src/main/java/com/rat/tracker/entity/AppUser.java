@@ -1,6 +1,7 @@
 
 package com.rat.tracker.entity;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 import org.hibernate.annotations.CreationTimestamp;
@@ -47,6 +48,9 @@ public class AppUser {
 
     @Column(name = "must_change_password", nullable = false)
     private boolean mustChangePassword;
+
+    @Column(name = "temporary_password_expires_at")
+    private Instant temporaryPasswordExpiresAt;
 
     @CreationTimestamp
     @Column(name = "created_at",

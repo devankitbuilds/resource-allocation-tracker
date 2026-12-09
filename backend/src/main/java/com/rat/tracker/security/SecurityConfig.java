@@ -68,8 +68,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST,
                                 "/auth/login",
                                 "/auth/refresh",
-                                "/auth/logout").permitAll()
-                        .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                                "/auth/logout",
+                                "/auth/invitations/activate").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/activate.html").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/password/change").authenticated()
                         .requestMatchers(HttpMethod.GET, "/resources/export", "/resources/export/**")
                         .hasAnyRole("ADMIN", "MANAGER")

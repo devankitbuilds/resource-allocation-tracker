@@ -18,10 +18,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.rat.tracker.dto.TemporaryPasswordResponse;
+import com.rat.tracker.dto.AccountInvitationResponse;
 import com.rat.tracker.dto.CreateUserRequest;
+import com.rat.tracker.dto.InviteUserRequest;
 import com.rat.tracker.dto.UpdateUserRequest;
 import com.rat.tracker.dto.UpdateUserStatusRequest;
 import com.rat.tracker.dto.UserResponse;
+import com.rat.tracker.service.AccountInvitationService;
 import com.rat.tracker.service.UserManagementService;
 
 import jakarta.validation.Valid;
@@ -33,6 +36,31 @@ import lombok.RequiredArgsConstructor;
 public class AdminUserController {
 
     private final UserManagementService userManagementService;
+    private final AccountInvitationService accountInvitationService;
+
+    @PostMapping("/invitations")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AccountInvitationResponse> inviteUser(
+            @Valid @RequestBody InviteUserRequest request,
+            Authentication authentication) {
+        AccountInvitationResponse response =
+                accountInvitationService.invite(request, authentication.getName());
+        return ResponseEntity.status(
+                "SENT".equals(response.deliveryStatus()) ? HttpStatus.CREATED : HttpStatus.BAD_GATEWAY)
+                .body(response);
+    }
+
+    @PostMapping("/{userId}/invitation/resend")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<AccountInvitationResponse> resendInvitation(
+            @PathVariable Long userId,
+            Authentication authentication) {
+        AccountInvitationResponse response =
+                accountInvitationService.resend(userId, authentication.getName());
+        return ResponseEntity.status(
+                "SENT".equals(response.deliveryStatus()) ? HttpStatus.OK : HttpStatus.BAD_GATEWAY)
+                .body(response);
+    }
 
     @PostMapping
     @PreAuthorize("hasRole('ADMIN')")
@@ -77,10 +105,14 @@ public class AdminUserController {
 
     @PostMapping("/{userId}/temporary-password")
     @PreAuthorize("hasRole('ADMIN')")
-    public TemporaryPasswordResponse resetTemporaryPassword(
+    public ResponseEntity<TemporaryPasswordResponse> resetTemporaryPassword(
             @PathVariable Long userId,
             Authentication authentication) {
-        return userManagementService.resetTemporaryPassword(userId, authentication.getName());
+        TemporaryPasswordResponse response =
+                accountInvitationService.resetTemporaryPassword(userId, authentication.getName());
+        return ResponseEntity.status(
+                "SENT".equals(response.deliveryStatus()) ? HttpStatus.OK : HttpStatus.BAD_GATEWAY)
+                .body(response);
     }
 
     @DeleteMapping("/{userId}")

@@ -1,6 +1,7 @@
 package com.rat.tracker.service;
 
 import java.util.Locale;
+import java.time.Instant;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -37,6 +38,12 @@ public class AuthService {
         AppUser appUser = appUserRepository.findByEmailIgnoreCase(email)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "Invalid email or password"));
+        if (appUser.isMustChangePassword()
+                && appUser.getTemporaryPasswordExpiresAt() != null
+                && !appUser.getTemporaryPasswordExpiresAt().isAfter(Instant.now())) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED, "Temporary password expired; request a new invitation");
+        }
 
         return sessionService.startSession(appUser);
     }

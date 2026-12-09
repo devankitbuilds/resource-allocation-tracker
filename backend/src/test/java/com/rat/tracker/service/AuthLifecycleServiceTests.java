@@ -3,13 +3,20 @@ package com.rat.tracker.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -18,17 +25,25 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.rat.tracker.dto.AccountInvitationResponse;
+import com.rat.tracker.dto.InviteUserRequest;
+import com.rat.tracker.dto.LoginRequest;
 import com.rat.tracker.dto.CreateUserRequest;
 import com.rat.tracker.dto.UpdateUserStatusRequest;
+import com.rat.tracker.notification.AccountEmailDeliveryException;
+import com.rat.tracker.notification.AccountEmailSender;
 import com.rat.tracker.entity.AppUser;
 import com.rat.tracker.entity.AuditLog;
 import com.rat.tracker.entity.AuthSession;
 import com.rat.tracker.entity.RefreshToken;
 import com.rat.tracker.enums.UserRole;
 import com.rat.tracker.repository.AppUserRepository;
+import com.rat.tracker.repository.AccountInvitationRepository;
 import com.rat.tracker.repository.AuditLogRepository;
 import com.rat.tracker.repository.AuthSessionRepository;
 import com.rat.tracker.repository.RefreshTokenRepository;
@@ -66,6 +81,9 @@ class AuthLifecycleServiceTests {
         assertEquals(UserRole.MANAGER, response.role());
         assertEquals(true, response.active());
         assertEquals(true, response.mustChangePassword());
+        ArgumentCaptor<AppUser> savedUser = ArgumentCaptor.forClass(AppUser.class);
+        verify(users).saveAndFlush(savedUser.capture());
+        assertTrue(savedUser.getValue().getTemporaryPasswordExpiresAt().isAfter(Instant.now()));
         ArgumentCaptor<AuditLog> savedLog = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogs).save(savedLog.capture());
         assertEquals("CREATE", savedLog.getValue().getAction());
@@ -142,28 +160,100 @@ class AuthLifecycleServiceTests {
     }
 
     @Test
-    void temporaryPasswordResetReturnsGeneratedSecretOnlyToTheAdminAndRevokesSessions() {
+    void temporaryPasswordResetEmailsSecretAndReturnsOnlyDeliveryMetadata() {
+        AccountInvitationPersistenceService persistence = mock(AccountInvitationPersistenceService.class);
+        AccountEmailSender emailSender = mock(AccountEmailSender.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        Instant expiresAt = Instant.now().plusSeconds(3600);
+        when(encoder.encode(anyString())).thenReturn("encoded-temp-password");
+        when(persistence.prepareTemporaryPasswordReset(
+                eq(2L), eq("encoded-temp-password"), any(Instant.class), eq("admin@example.com")))
+                .thenReturn(new AccountInvitationPersistenceService.TemporaryPasswordResetRecord(
+                        "manager@example.com", UserRole.MANAGER, expiresAt));
+
+        var service = new AccountInvitationService(
+                persistence,
+                emailSender,
+                encoder,
+                "http://localhost:8080",
+                "/api/v1",
+                Duration.ofHours(72),
+                Duration.ofHours(24),
+                3);
+        var response = service.resetTemporaryPassword(2L, "admin@example.com");
+
+        ArgumentCaptor<String> temporaryPassword = ArgumentCaptor.forClass(String.class);
+        verify(emailSender).sendTemporaryPassword(
+                eq("manager@example.com"), eq(UserRole.MANAGER), temporaryPassword.capture(), any(Instant.class));
+        assertEquals("manager@example.com", response.email());
+        assertEquals("SENT", response.deliveryStatus());
+        assertEquals(24, temporaryPassword.getValue().length());
+        assertFalse(response.toString().contains(temporaryPassword.getValue()));
+        assertNotNull(response.expiresAt());
+    }
+
+    @Test
+    void temporaryPasswordEmailFailureDoesNotReturnTheGeneratedSecret() {
+        AccountInvitationPersistenceService persistence = mock(AccountInvitationPersistenceService.class);
+        AccountEmailSender emailSender = mock(AccountEmailSender.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        Instant expiresAt = Instant.now().plusSeconds(3600);
+        when(encoder.encode(anyString())).thenReturn("encoded-temp-password");
+        when(persistence.prepareTemporaryPasswordReset(
+                eq(2L), eq("encoded-temp-password"), any(Instant.class), eq("admin@example.com")))
+                .thenReturn(new AccountInvitationPersistenceService.TemporaryPasswordResetRecord(
+                        "manager@example.com", UserRole.MANAGER, expiresAt));
+        doThrow(new AccountEmailDeliveryException("SMTP unavailable"))
+                .when(emailSender)
+                .sendTemporaryPassword(
+                        eq("manager@example.com"), eq(UserRole.MANAGER), anyString(), any(Instant.class));
+
+        var service = new AccountInvitationService(
+                persistence,
+                emailSender,
+                encoder,
+                "http://localhost:8080",
+                "/api/v1",
+                Duration.ofHours(72),
+                Duration.ofHours(24),
+                3);
+        var response = service.resetTemporaryPassword(2L, "admin@example.com");
+
+        ArgumentCaptor<String> temporaryPassword = ArgumentCaptor.forClass(String.class);
+        verify(emailSender).sendTemporaryPassword(
+                eq("manager@example.com"), eq(UserRole.MANAGER), temporaryPassword.capture(), any(Instant.class));
+        assertEquals("FAILED", response.deliveryStatus());
+        assertFalse(response.toString().contains(temporaryPassword.getValue()));
+    }
+
+    @Test
+    void temporaryPasswordResetPersistsExpiryRevokesSessionsAndAuditsWithoutTheSecret() {
+        AccountInvitationRepository invitations = mock(AccountInvitationRepository.class);
         AppUserRepository users = mock(AppUserRepository.class);
         AuditLogRepository auditLogs = mock(AuditLogRepository.class);
         SessionService sessions = mock(SessionService.class);
         AppUser admin = user(1L, "admin@example.com", UserRole.ADMIN);
         AppUser target = user(2L, "manager@example.com", UserRole.MANAGER);
-        when(users.findByEmailIgnoreCase("admin@example.com")).thenReturn(Optional.of(admin));
+        Instant expiresAt = Instant.now().plusSeconds(3600);
+        when(users.findByEmailIgnoreCase(admin.getEmail())).thenReturn(Optional.of(admin));
         when(users.findById(2L)).thenReturn(Optional.of(target));
         when(users.saveAndFlush(target)).thenReturn(target);
-        PasswordEncoder encoder = mock(PasswordEncoder.class);
-        when(encoder.encode(anyString())).thenReturn("encoded-temp-password");
 
-        var response = userManagementService(
-                users, auditLogs, mock(SourceDocumentRepository.class), encoder, sessions)
-                .resetTemporaryPassword(2L, "admin@example.com");
+        AccountInvitationPersistenceService service =
+                new AccountInvitationPersistenceService(invitations, users, auditLogs, sessions);
+        var result = service.prepareTemporaryPasswordReset(
+                2L, "hashed-temporary-password", expiresAt, admin.getEmail());
 
-        assertEquals("manager@example.com", response.email());
-        assertNotNull(response.temporaryPassword());
-        assertEquals(32, response.temporaryPassword().length());
-        assertNotEquals("encoded-temp-password", response.temporaryPassword());
-        assertEquals(true, target.isMustChangePassword());
+        assertEquals("manager@example.com", result.email());
+        assertEquals(UserRole.MANAGER, result.role());
+        assertEquals("hashed-temporary-password", target.getPasswordHash());
+        assertTrue(target.isMustChangePassword());
+        assertEquals(expiresAt, target.getTemporaryPasswordExpiresAt());
         verify(sessions).revokeAllSessionsForUser(2L);
+        ArgumentCaptor<AuditLog> savedLog = ArgumentCaptor.forClass(AuditLog.class);
+        verify(auditLogs).save(savedLog.capture());
+        assertEquals("TEMPORARY_PASSWORD_RESET", savedLog.getValue().getAction());
+        assertFalse(savedLog.getValue().getNewValue().toString().contains("hashed-temporary-password"));
     }
 
     @Test
@@ -174,6 +264,7 @@ class AuthLifecycleServiceTests {
         PasswordEncoder encoder = mock(PasswordEncoder.class);
         AppUser user = user(2L, "manager@example.com", UserRole.MANAGER);
         user.setMustChangePassword(true);
+        user.setTemporaryPasswordExpiresAt(Instant.now().plusSeconds(3600));
         when(users.findByEmailIgnoreCase(user.getEmail())).thenReturn(Optional.of(user));
         when(encoder.encode("NewSecurePass123")).thenReturn("new-bcrypt-hash");
         when(users.saveAndFlush(user)).thenReturn(user);
@@ -183,10 +274,97 @@ class AuthLifecycleServiceTests {
 
         assertEquals("new-bcrypt-hash", user.getPasswordHash());
         assertEquals(false, user.isMustChangePassword());
+        assertNull(user.getTemporaryPasswordExpiresAt());
         verify(sessions).revokeAllSessionsForUser(user.getId());
         ArgumentCaptor<AuditLog> savedLog = ArgumentCaptor.forClass(AuditLog.class);
         verify(auditLogs).save(savedLog.capture());
         assertEquals("PASSWORD_CHANGED", savedLog.getValue().getAction());
+    }
+
+    @Test
+    void invitationEmailFailureIsReportedWithoutReturningCredentials() {
+        AccountInvitationPersistenceService persistence = mock(AccountInvitationPersistenceService.class);
+        AccountEmailSender emailSender = mock(AccountEmailSender.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        Instant expiresAt = Instant.parse("2026-12-10T12:00:00Z");
+        when(encoder.encode(anyString())).thenReturn("temporary-password-hash");
+        when(persistence.createPendingInvitation(
+                eq("manager@example.invalid"),
+                eq(UserRole.MANAGER),
+                eq("temporary-password-hash"),
+                anyString(),
+                any(Instant.class),
+                eq("admin@example.com")))
+                .thenReturn(new AccountInvitationPersistenceService.InvitationRecord(
+                        2L, "manager@example.invalid", UserRole.MANAGER, expiresAt));
+        doThrow(new AccountEmailDeliveryException("SMTP unavailable"))
+                .when(emailSender)
+                .sendInvitation(
+                        eq("manager@example.invalid"),
+                        eq(UserRole.MANAGER),
+                        anyString(),
+                        anyString(),
+                        any(Instant.class));
+
+        AccountInvitationService service = new AccountInvitationService(
+                persistence,
+                emailSender,
+                encoder,
+                "http://localhost:8080",
+                "/api/v1",
+                Duration.ofHours(72),
+                Duration.ofHours(24),
+                3);
+        InviteUserRequest request = new InviteUserRequest();
+        request.setEmail("Manager@Example.invalid");
+        request.setRole(UserRole.MANAGER);
+
+        AccountInvitationResponse response = service.invite(request, "admin@example.com");
+
+        ArgumentCaptor<String> temporaryPassword = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> activationUrl = ArgumentCaptor.forClass(String.class);
+        verify(emailSender).sendInvitation(
+                eq("manager@example.invalid"),
+                eq(UserRole.MANAGER),
+                temporaryPassword.capture(),
+                activationUrl.capture(),
+                any(Instant.class));
+        assertEquals("FAILED", response.deliveryStatus());
+        assertEquals(2L, response.userId());
+        assertEquals(24, temporaryPassword.getValue().length());
+        assertTrue(temporaryPassword.getValue().chars().anyMatch(Character::isUpperCase));
+        assertTrue(temporaryPassword.getValue().chars().anyMatch(Character::isLowerCase));
+        assertTrue(temporaryPassword.getValue().chars().anyMatch(Character::isDigit));
+        assertTrue(temporaryPassword.getValue().chars().anyMatch(character -> !Character.isLetterOrDigit(character)));
+        assertFalse(response.toString().contains(temporaryPassword.getValue()));
+        assertFalse(response.toString().contains(activationUrl.getValue()));
+        assertTrue(activationUrl.getValue().startsWith(
+                "http://localhost:8080/api/v1/activate.html#token="));
+    }
+
+    @Test
+    void expiredTemporaryPasswordDoesNotStartASession() {
+        AuthenticationManager authenticationManager = mock(AuthenticationManager.class);
+        AppUserRepository users = mock(AppUserRepository.class);
+        SessionService sessions = mock(SessionService.class);
+        AppUser invitedUser = user(2L, "manager@example.com", UserRole.MANAGER);
+        invitedUser.setMustChangePassword(true);
+        invitedUser.setTemporaryPasswordExpiresAt(Instant.now().minusSeconds(1));
+        when(authenticationManager.authenticate(any()))
+                .thenReturn(new UsernamePasswordAuthenticationToken(
+                        invitedUser.getEmail(), "temporary-password"));
+        when(users.findByEmailIgnoreCase(invitedUser.getEmail())).thenReturn(Optional.of(invitedUser));
+
+        AuthService service = new AuthService(authenticationManager, users, sessions);
+        LoginRequest request = new LoginRequest();
+        request.setEmail(invitedUser.getEmail());
+        request.setPassword("temporary-password");
+
+        ResponseStatusException exception =
+                assertThrows(ResponseStatusException.class, () -> service.login(request));
+
+        assertEquals(HttpStatus.UNAUTHORIZED, exception.getStatusCode());
+        verifyNoInteractions(sessions);
     }
 
     @Test
@@ -242,7 +420,8 @@ class AuthLifecycleServiceTests {
             SourceDocumentRepository documents,
             PasswordEncoder encoder,
             SessionService sessions) {
-        return new UserManagementService(users, auditLogs, documents, encoder, sessions);
+        return new UserManagementService(
+                users, auditLogs, documents, encoder, sessions, Duration.ofHours(72));
     }
 
     private static AppUser user(Long id, String email, UserRole role) {

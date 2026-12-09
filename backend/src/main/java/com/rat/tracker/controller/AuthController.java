@@ -7,10 +7,12 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import com.rat.tracker.dto.ActivateInvitationRequest;
 import com.rat.tracker.dto.ChangePasswordRequest;
 import com.rat.tracker.dto.LoginRequest;
 import com.rat.tracker.dto.LoginResponse;
 import com.rat.tracker.dto.RefreshTokenRequest;
+import com.rat.tracker.service.AccountInvitationService;
 import com.rat.tracker.service.AuthService;
 import com.rat.tracker.service.UserManagementService;
 
@@ -24,6 +26,14 @@ public class AuthController {
 
     private final AuthService authService;
     private final UserManagementService userManagementService;
+    private final AccountInvitationService accountInvitationService;
+
+    @PostMapping("/invitations/activate")
+    public ResponseEntity<Void> activateInvitation(
+            @Valid @RequestBody ActivateInvitationRequest request) {
+        accountInvitationService.activate(request.getToken());
+        return ResponseEntity.noContent().build();
+    }
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {

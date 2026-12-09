@@ -28,4 +28,8 @@ public interface AppUserRepository
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select u from AppUser u where u.role = :role and u.active = true")
     List<AppUser> findActiveUsersByRoleForUpdate(@Param("role") UserRole role);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from AppUser u where u.id = :userId")
+    Optional<AppUser> findByIdForUpdate(@Param("userId") Long userId);
 }
