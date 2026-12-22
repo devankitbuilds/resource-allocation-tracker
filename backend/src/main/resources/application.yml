@@ -4,7 +4,7 @@ spring:
   servlet:
     multipart:
       max-file-size: ${APP_IMPORT_MAX_FILE_SIZE_MB:10}MB
-      max-request-size: ${APP_IMPORT_MAX_REQUEST_SIZE:11MB}
+      max-request-size: ${APP_IMPORT_MAX_REQUEST_SIZE:50MB}
   datasource:
     url: jdbc:postgresql://localhost:5432/rat_db
     username: ${DB_USERNAME:rat_user}
@@ -17,11 +17,21 @@ spring:
     enabled: true
     locations: classpath:db/migration
 app:
+  aws:
+    region: ${AWS_REGION:us-east-1}
   storage:
     type: ${APP_STORAGE_TYPE:local}
     local-path: ${APP_STORAGE_LOCAL_PATH:./uploads}
+    s3:
+      bucket: ${APP_STORAGE_S3_BUCKET:}
   imports:
     max-file-size-mb: ${APP_IMPORT_MAX_FILE_SIZE_MB:10}
+  ocr:
+    provider: ${APP_OCR_PROVIDER:tesseract}
+    max-pages: ${APP_OCR_MAX_PAGES:30}
+    tesseract:
+      datapath: "${APP_OCR_TESSERACT_DATAPATH:C:/Program Files/Tesseract-OCR/tessdata}"
+      language: ${APP_OCR_TESSERACT_LANGUAGE:eng}
   jwt:
     secret: ${JWT_SECRET:}
     signing-keys: ${JWT_SIGNING_KEYS:}

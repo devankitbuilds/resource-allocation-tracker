@@ -43,4 +43,35 @@ class LocalStorageServiceTests {
 
         assertThrows(IllegalArgumentException.class, () -> storage.exists("../../outside"));
     }
+
+
+    @Test
+void rejectsNullInputStream() {
+    FileStorageService storage =
+            new LocalStorageService(temporaryDirectory.toString());
+
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> storage.save(null));
+}
+
+@Test
+void rejectsBlankStorageKey() {
+    FileStorageService storage =
+            new LocalStorageService(temporaryDirectory.toString());
+
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> storage.exists(" "));
+}
+
+@Test
+void rejectsAbsoluteStorageKey() {
+    FileStorageService storage =
+            new LocalStorageService(temporaryDirectory.toString());
+
+    assertThrows(
+            IllegalArgumentException.class,
+            () -> storage.exists(temporaryDirectory.resolve("outside.pdf").toString()));
+}
 }

@@ -13,17 +13,21 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rat.tracker.dto.imports.ResumeUploadResponse;
 import com.rat.tracker.entity.AppUser;
+import com.rat.tracker.entity.AuditLog;
 import com.rat.tracker.entity.ImportProfile;
 import com.rat.tracker.entity.SourceDocument;
 import com.rat.tracker.enums.ImportStatus;
 import com.rat.tracker.repository.AppUserRepository;
+import com.rat.tracker.repository.AuditLogRepository;
 import com.rat.tracker.repository.ImportProfileRepository;
 import com.rat.tracker.repository.SourceDocumentRepository;
 import com.rat.tracker.storage.FileStorageService;
@@ -38,6 +42,9 @@ public class ResumeUploadService {
     private final SourceDocumentRepository sourceDocumentRepository;
     private final ImportProfileRepository importProfileRepository;
     private final AppUserRepository appUserRepository;
+    private final AuditLogRepository auditLogRepository;
+    private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher eventPublisher;
     private final long maximumFileSizeBytes;
 
     public ResumeUploadService(
@@ -45,6 +52,9 @@ public class ResumeUploadService {
             SourceDocumentRepository sourceDocumentRepository,
             ImportProfileRepository importProfileRepository,
             AppUserRepository appUserRepository,
+            AuditLogRepository auditLogRepository,
+            ObjectMapper objectMapper,
+            ApplicationEventPublisher eventPublisher,
             @Value("${app.imports.max-file-size-mb:10}") long maximumFileSizeMb) {
         if (maximumFileSizeMb <= 0) {
             throw new IllegalArgumentException("Resume upload size limit must be positive");
@@ -53,6 +63,9 @@ public class ResumeUploadService {
         this.sourceDocumentRepository = sourceDocumentRepository;
         this.importProfileRepository = importProfileRepository;
         this.appUserRepository = appUserRepository;
+        this.auditLogRepository = auditLogRepository;
+        this.objectMapper = objectMapper;
+        this.eventPublisher = eventPublisher;
         this.maximumFileSizeBytes = Math.multiplyExact(maximumFileSizeMb, BYTES_PER_MEGABYTE);
     }
 
@@ -100,11 +113,22 @@ public class ResumeUploadService {
                 importProfile.setSourceDocument(sourceDocument);
                 importProfile = importProfileRepository.save(importProfile);
 
+                AuditLog uploadAudit = new AuditLog();
+                uploadAudit.setEntity("SOURCE_DOCUMENT");
+                uploadAudit.setEntityId(sourceDocument.getId());
+                uploadAudit.setAction("IMPORT_UPLOADED");
+                uploadAudit.setChangedBy(uploader);
+                uploadAudit.setNewValue(objectMapper.createObjectNode()
+                        .put("status", ImportStatus.UPLOADED.name())
+                        .put("duplicateWarning", duplicateWarning));
+                auditLogRepository.save(uploadAudit);
+
                 responses.add(new ResumeUploadResponse(
                         sourceDocument.getId(),
                         importProfile.getId(),
                         sourceDocument.getUploadStatus(),
                         duplicateWarning));
+                eventPublisher.publishEvent(new ResumeUploadedEvent(sourceDocument.getId()));
             }
             return List.copyOf(responses);
         } catch (IOException | RuntimeException exception) {
@@ -122,7 +146,7 @@ public class ResumeUploadService {
         }
         if (file.getSize() > maximumFileSizeBytes) {
             throw new ResumeUploadException(
-                    HttpStatus.PAYLOAD_TOO_LARGE,
+                    HttpStatus.CONTENT_TOO_LARGE,
                     "FILE_TOO_LARGE",
                     "The uploaded file exceeds the maximum size of "
                             + maximumFileSizeBytes / BYTES_PER_MEGABYTE + " MB");

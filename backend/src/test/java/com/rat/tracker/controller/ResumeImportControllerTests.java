@@ -107,6 +107,24 @@ class ResumeImportControllerTests {
 
     @Test
     @WithMockUser(username = UPLOADER_EMAIL, roles = "ADMIN")
+    void acceptsMultiplePdfsInOneRequest() throws Exception {
+        long profilesBefore = importProfileRepository.count();
+        MvcResult result = mockMvc.perform(multipart("/imports/resumes")
+                        .file(uploadFile("first.pdf", "application/pdf", validPdf()))
+                        .file(uploadFile("second.pdf", "application/pdf", validPdf())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].status").value("UPLOADED"))
+                .andExpect(jsonPath("$[1].status").value("UPLOADED"))
+                .andReturn();
+
+        uploadedSourceIds.add(sourceDocumentId(result, 0));
+        uploadedSourceIds.add(sourceDocumentId(result, 1));
+        org.junit.jupiter.api.Assertions.assertEquals(profilesBefore + 2, importProfileRepository.count());
+    }
+
+    @Test
+    @WithMockUser(username = UPLOADER_EMAIL, roles = "ADMIN")
     void acceptsDuplicatePdfAndSetsWarningInsteadOfBlockingIt() throws Exception {
         byte[] content = validPdf();
         MvcResult first = mockMvc.perform(multipart("/imports/resumes")
@@ -141,7 +159,7 @@ class ResumeImportControllerTests {
 
         mockMvc.perform(multipart("/imports/resumes")
                         .file(uploadFile("large.pdf", "application/pdf", oversized)))
-                .andExpect(status().isPayloadTooLarge())
+                .andExpect(status().is(413))
                 .andExpect(jsonPath("$.errorCode").value("FILE_TOO_LARGE"));
     }
 
@@ -212,7 +230,13 @@ class ResumeImportControllerTests {
     }
 
     private Long sourceDocumentId(MvcResult result) throws Exception {
-        Number sourceId = JsonPath.read(result.getResponse().getContentAsString(), "$[0].sourceDocumentId");
+        return sourceDocumentId(result, 0);
+    }
+
+    private Long sourceDocumentId(MvcResult result, int itemIndex) throws Exception {
+        Number sourceId = JsonPath.read(
+                result.getResponse().getContentAsString(),
+                "$[" + itemIndex + "].sourceDocumentId");
         return sourceId.longValue();
     }
 
@@ -239,4 +263,20 @@ class ResumeImportControllerTests {
             return output.toByteArray();
         }
     }
+
+    @Test
+@WithMockUser(username = UPLOADER_EMAIL, roles = "ADMIN")
+void rejectsCorruptedPdfWithValidHeader() throws Exception {
+    byte[] corruptedPdf =
+            "%PDF-1.7\nThis is not a valid PDF"
+                    .getBytes(StandardCharsets.UTF_8);
+
+    mockMvc.perform(multipart("/imports/resumes")
+                    .file(uploadFile(
+                            "corrupted.pdf",
+                            "application/pdf",
+                            corruptedPdf)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errorCode").value("INVALID_PDF"));
+}
 }

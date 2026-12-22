@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -37,7 +38,7 @@ public class ResumeImportExceptionHandler {
     @ExceptionHandler(MaxUploadSizeExceededException.class)
     public ResponseEntity<ResumeUploadErrorResponse> handleMaxUploadSizeExceeded() {
         return error(
-                HttpStatus.PAYLOAD_TOO_LARGE,
+                HttpStatus.CONTENT_TOO_LARGE,
                 "FILE_TOO_LARGE",
                 "The uploaded file exceeds the maximum size of "
                         + maximumFileSizeMb + " MB");
@@ -57,6 +58,14 @@ public class ResumeImportExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 "FILE_REQUIRED",
                 "A resume PDF file is required");
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ResumeUploadErrorResponse> handleInvalidRequest() {
+        return error(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_REQUEST",
+                "The request contains invalid or missing fields");
     }
 
     @ExceptionHandler(IOException.class)
